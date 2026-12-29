@@ -1,0 +1,41 @@
+# Local environment files
+.env
+.env.*
+!.env.example
+*.local
+
+# Go build and test output
+/backend/api
+/backend/api.exe
+/backend/migrate
+/backend/migrate.exe
+/backend/bin/
+*.test
+coverage.out
+coverage/
+
+# Frontend dependencies and build output
+node_modules/
+/frontend/dist/
+/frontend/dist-ssr/
+*.tsbuildinfo
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Editor and OS files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
