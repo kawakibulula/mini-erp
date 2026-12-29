@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/achmad-dev/mini-erp/internal/domain"
 	"github.com/achmad-dev/mini-erp/internal/repository"
@@ -26,26 +27,45 @@ func (s *Orders) Get(ctx context.Context, id int32) (domain.Order, error) {
 	return o, err
 }
 
-func (s *Orders) Create(ctx context.Context, input domain.OrderInput) (domain.Order, error) {
+func (s *Orders) Create(ctx context.Context, input domain.OrderInput, idempotencyKey string) (domain.Order, bool, error) {
+	idempotencyKey = strings.TrimSpace(idempotencyKey)
+	if len(idempotencyKey) > 255 {
+		return domain.Order{}, false, domain.Invalid("Idempotency-Key must be 255 characters or fewer.")
+	}
 	input.Customer = strings.TrimSpace(input.Customer)
 	o := domain.Order{Customer: input.Customer, Items: make([]domain.OrderItem, 0, len(input.Items))}
 	if input.Customer == "" || len(input.Items) == 0 {
-		return o, domain.Invalid("Customer and at least one item are required.")
+		return o, false, domain.Invalid("Customer and at least one item are required.")
 	}
 	skus := make([]string, 0, len(input.Items))
 	seen := make(map[string]bool, len(input.Items))
 	for i, item := range input.Items {
 		sku := strings.TrimSpace(item.SKU)
 		if sku == "" || item.Qty <= 0 {
-			return o, domain.Invalid(fmt.Sprintf("Item %d requires a SKU and a positive integer quantity.", i+1))
+			return o, false, domain.Invalid(fmt.Sprintf("Item %d requires a SKU and a positive integer quantity.", i+1))
 		}
 		if seen[sku] {
-			return o, domain.Invalid(fmt.Sprintf("SKU %q appears more than once.", sku))
+			return o, false, domain.Invalid(fmt.Sprintf("SKU %q appears more than once.", sku))
 		}
 		seen[sku] = true
 		skus = append(skus, sku)
 	}
+	var replayed bool
 	err := s.store.WithinTransaction(ctx, func(tx *repository.Queries) error {
+		if idempotencyKey != "" {
+			if err := tx.LockIdempotencyKey(ctx, idempotencyKey); err != nil {
+				return err
+			}
+			existing, found, err := tx.FindOrderByIdempotencyKey(ctx, idempotencyKey)
+			if err != nil {
+				return err
+			}
+			if found {
+				o = existing
+				replayed = true
+				return nil
+			}
+		}
 		products, err := tx.LockProductsBySKU(ctx, skus)
 		if err != nil {
 			return err
@@ -68,7 +88,7 @@ func (s *Orders) Create(ctx context.Context, input domain.OrderInput) (domain.Or
 			o.Total += lineTotal
 			o.Items = append(o.Items, domain.OrderItem{SKU: p.SKU, Qty: item.Qty, UnitPrice: p.Price})
 		}
-		if err := tx.InsertOrder(ctx, &o); err != nil {
+		if err := tx.InsertOrder(ctx, &o, idempotencyKey); err != nil {
 			return err
 		}
 		note := fmt.Sprintf("Sales order #%d", o.ID)
@@ -83,7 +103,7 @@ func (s *Orders) Create(ctx context.Context, input domain.OrderInput) (domain.Or
 		}
 		return nil
 	})
-	return o, err
+	return o, replayed, err
 }
 
 func (s *Orders) Cancel(ctx context.Context, id int32) (domain.Order, error) {
@@ -124,4 +144,17 @@ func (s *Orders) Cancel(ctx context.Context, id int32) (domain.Order, error) {
 		return tx.MarkOrderCancelled(ctx, &o)
 	})
 	return o, err
+}
+
+func (s *Orders) DailySales(ctx context.Context, rawDate string) (domain.DailySalesReport, error) {
+	day := time.Now().UTC()
+	rawDate = strings.TrimSpace(rawDate)
+	if rawDate != "" {
+		parsed, err := time.Parse("2006-01-02", rawDate)
+		if err != nil {
+			return domain.DailySalesReport{}, domain.Invalid("Date must use YYYY-MM-DD format.")
+		}
+		day = parsed.UTC()
+	}
+	return s.store.DailySales(ctx, day)
 }

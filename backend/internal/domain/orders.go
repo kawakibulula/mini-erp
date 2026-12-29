@@ -27,3 +27,10 @@ type OrderInput struct {
 	Customer string           `json:"customer"`
 	Items    []OrderItemInput `json:"items"`
 }
+
+type DailySalesReport struct {
+	Date       string `json:"date"`
+	OrderCount int64  `json:"order_count"`
+	ItemsSold  int64  `json:"items_sold"`
+	TotalSales string `json:"total_sales"`
+}

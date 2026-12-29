@@ -35,6 +35,7 @@ func NewHandler(products *service.Products, stock *service.Stock, orders *servic
 	mux.HandleFunc("POST /api/orders", serve(a.createOrder))
 	mux.HandleFunc("GET /api/orders/{id}", serve(a.getOrder))
 	mux.HandleFunc("POST /api/orders/{id}/cancel", serve(a.cancelOrder))
+	mux.HandleFunc("GET /api/reports/daily-sales", serve(a.dailySales))
 	return mux
 }
 

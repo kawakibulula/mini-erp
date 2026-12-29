@@ -241,4 +241,45 @@ func TestInventoryAPI(t *testing.T) {
 			t.Fatalf("expected original price, got %v (%v)", price, err)
 		}
 	})
+
+	t.Run("idempotency key prevents duplicate orders", func(t *testing.T) {
+		insertProduct(t, "IDEMP", 5)
+		postWithKey := func(key string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodPost, "/api/orders", strings.NewReader(`{"customer":"Retry test","items":[{"sku":"IDEMP","qty":2}]}`))
+			req.Header.Set("Idempotency-Key", key)
+			res := httptest.NewRecorder()
+			handler.ServeHTTP(res, req)
+			return res
+		}
+		first := postWithKey("order-retry-1")
+		expectStatus(t, first, http.StatusCreated)
+		var created domain.Order
+		if err := json.Unmarshal(first.Body.Bytes(), &created); err != nil {
+			t.Fatal(err)
+		}
+		second := postWithKey("order-retry-1")
+		expectStatus(t, second, http.StatusOK)
+		var replayed domain.Order
+		if err := json.Unmarshal(second.Body.Bytes(), &replayed); err != nil {
+			t.Fatal(err)
+		}
+		if replayed.ID != created.ID {
+			t.Fatalf("expected same order ID %d, got %d", created.ID, replayed.ID)
+		}
+		readInventory(t, "IDEMP", 3, 1)
+	})
+
+	t.Run("daily sales report returns totals for active orders", func(t *testing.T) {
+		today := time.Now().UTC().Format("2006-01-02")
+		expectStatus(t, request(http.MethodGet, "/api/reports/daily-sales?date=not-a-date", ""), http.StatusBadRequest)
+		res := request(http.MethodGet, "/api/reports/daily-sales?date="+today, "")
+		expectStatus(t, res, http.StatusOK)
+		var report domain.DailySalesReport
+		if err := json.Unmarshal(res.Body.Bytes(), &report); err != nil {
+			t.Fatal(err)
+		}
+		if report.Date != today || report.OrderCount < 1 || report.ItemsSold < 2 || report.TotalSales == "0" {
+			t.Fatalf("unexpected report: %s", res.Body)
+		}
+	})
 }

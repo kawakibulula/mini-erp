@@ -26,12 +26,25 @@ func (a *api) createOrder(w http.ResponseWriter, r *http.Request) error {
 	if err := readJSON(w, r, &input); err != nil {
 		return err
 	}
-	o, err := a.orders.Create(r.Context(), input)
+	o, replayed, err := a.orders.Create(r.Context(), input, r.Header.Get("Idempotency-Key"))
 	if err != nil {
 		return err
 	}
 	w.Header().Set("Location", fmt.Sprintf("/api/orders/%d", o.ID))
-	utils.WriteJSON(w, http.StatusCreated, o)
+	status := http.StatusCreated
+	if replayed {
+		status = http.StatusOK
+	}
+	utils.WriteJSON(w, status, o)
+	return nil
+}
+
+func (a *api) dailySales(w http.ResponseWriter, r *http.Request) error {
+	report, err := a.orders.DailySales(r.Context(), r.URL.Query().Get("date"))
+	if err != nil {
+		return err
+	}
+	utils.WriteJSON(w, http.StatusOK, report)
 	return nil
 }
 
